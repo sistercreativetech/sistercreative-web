@@ -11,6 +11,7 @@
   <div class="mt-6 rounded-button bg-primary-soft px-4 py-3 text-sm text-primary-dark">
     Akun baru akan ditinjau admin terlebih dahulu. Setelah disetujui, Anda bisa mulai mengirim pesan WhatsApp dari dashboard member.
   </div>
+  {% include "components/google_login.html" with google_text="Daftar dengan Google" %}
   {% url 'account_signup' as action_url %}
   {% element form form=form method="post" action=action_url tags="entrance,signup" %}
     {% slot body %}

@@ -1,5 +1,10 @@
+from unittest import mock
+from urllib.parse import parse_qs, urlparse
+
+from allauth.socialaccount.models import SocialAccount
+from allauth.socialaccount.providers.google.views import GoogleOAuth2Adapter
 from django.core.exceptions import ValidationError
-from django.test import SimpleTestCase, TestCase
+from django.test import SimpleTestCase, TestCase, override_settings
 from django.urls import reverse
 
 from apps.core.phone import normalize_whatsapp
@@ -211,3 +216,136 @@ class AccessControlTests(TestCase):
         self.assertContains(self.client.get("/"), reverse("account_login"))
         self.client.force_login(self.active)
         self.assertContains(self.client.get("/"), "Akun saya")
+
+
+GOOGLE_APP_SETTINGS = {
+    "google": {
+        "SCOPE": ["profile", "email"],
+        "APPS": [{"client_id": "uji-client-id", "secret": "uji-secret", "key": ""}],
+    }
+}
+
+
+@override_settings(SOCIALACCOUNT_PROVIDERS=GOOGLE_APP_SETTINGS)
+class GoogleLoginTests(TestCase):
+    """Alur OAuth Google lewat view allauth asli; hanya pertukaran token ke Google yang di-mock."""
+
+    login_url = reverse("google_login")
+    callback_url = reverse("google_callback")
+
+    def google_profile(self, **overrides):
+        data = {
+            "sub": "108234567890",
+            "email": "dewi@gmail.com",
+            "email_verified": True,
+            "name": "Dewi  Lestari",
+            "given_name": "Dewi",
+            "family_name": "Lestari",
+        }
+        data.update(overrides)
+        return data
+
+    def sign_in_with_google(self, profile=None):
+        start = self.client.post(self.login_url)
+        self.assertEqual(start.status_code, 302)
+        self.assertTrue(start.url.startswith("https://accounts.google.com/"))
+        state = parse_qs(urlparse(start.url).query)["state"][0]
+        with (
+            mock.patch.object(
+                GoogleOAuth2Adapter,
+                "get_access_token_data",
+                return_value={"access_token": "token-uji", "id_token": "id-token-uji"},
+            ),
+            mock.patch.object(
+                GoogleOAuth2Adapter,
+                "_decode_id_token",
+                return_value=profile or self.google_profile(),
+            ),
+        ):
+            return self.client.get(self.callback_url, {"code": "kode-uji", "state": state})
+
+    def test_button_shown_on_login_and_signup_when_configured(self):
+        for url, text in [
+            (reverse("account_login"), "Masuk dengan Google"),
+            (reverse("account_signup"), "Daftar dengan Google"),
+        ]:
+            response = self.client.get(url)
+            self.assertContains(response, text)
+            self.assertContains(response, f'action="{self.login_url}')
+
+    @override_settings(SOCIALACCOUNT_PROVIDERS={"google": {"APPS": []}})
+    def test_button_hidden_when_not_configured(self):
+        response = self.client.get(reverse("account_login"))
+        self.assertNotContains(response, "dengan Google")
+
+    def test_login_start_requires_post(self):
+        response = self.client.get(self.login_url)
+        self.assertEqual(response.status_code, 200)
+        self.assertNotIn("accounts.google.com", response.headers.get("Location", ""))
+
+    def test_new_user_completes_profile_and_waits_for_approval(self):
+        response = self.sign_in_with_google()
+        self.assertRedirects(response, reverse("socialaccount_signup"))
+        form_page = self.client.get(reverse("socialaccount_signup"))
+        self.assertContains(form_page, "Satu langkah lagi")
+        self.assertContains(form_page, 'value="Dewi Lestari"')
+        self.assertContains(form_page, "dewi@gmail.com")
+        self.assertFalse(User.objects.filter(email="dewi@gmail.com").exists())
+
+        response = self.client.post(
+            reverse("socialaccount_signup"),
+            {
+                "full_name": "Dewi Lestari",
+                "whatsapp_number": "0813-1111-2222",
+                # Email dikunci: nilai kiriman diabaikan.
+                "email": "palsu@contoh.id",
+                "is_staff": "on",
+                "status": "active",
+            },
+        )
+        self.assertRedirects(response, reverse("members:home"), target_status_code=302)
+        user = User.objects.get(email="dewi@gmail.com")
+        self.assertEqual(user.full_name, "Dewi Lestari")
+        self.assertEqual(user.whatsapp_number, "6281311112222")
+        self.assertEqual(user.status, User.Status.PENDING)
+        self.assertFalse(user.is_staff)
+        self.assertFalse(user.has_usable_password())
+        self.assertFalse(User.objects.filter(email="palsu@contoh.id").exists())
+        self.assertTrue(SocialAccount.objects.filter(user=user, provider="google").exists())
+        self.assertRedirects(self.client.get(reverse("members:home")), reverse("members:pending"))
+
+    def test_signup_rejects_duplicate_whatsapp(self):
+        make_member(whatsapp_number="6281311112222")
+        self.sign_in_with_google()
+        response = self.client.post(
+            reverse("socialaccount_signup"),
+            {"full_name": "Dewi Lestari", "whatsapp_number": "081311112222"},
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "sudah terdaftar")
+        self.assertFalse(User.objects.filter(email="dewi@gmail.com").exists())
+
+    def test_existing_email_connects_and_logs_in(self):
+        member = make_member(email="dewi@gmail.com", status=User.Status.ACTIVE)
+        response = self.sign_in_with_google()
+        self.assertRedirects(response, reverse("members:home"), fetch_redirect_response=False)
+        self.assertEqual(int(self.client.session["_auth_user_id"]), member.pk)
+        self.assertEqual(User.objects.count(), 1)
+        self.assertTrue(SocialAccount.objects.filter(user=member, provider="google").exists())
+
+    def test_existing_staff_goes_to_dashboard(self):
+        admin = make_admin()
+        response = self.sign_in_with_google(self.google_profile(email=admin.email))
+        self.assertRedirects(response, reverse("dashboard:home"), fetch_redirect_response=False)
+
+    def test_unverified_google_email_does_not_take_over_account(self):
+        make_member(email="dewi@gmail.com", status=User.Status.ACTIVE)
+        self.sign_in_with_google(self.google_profile(email_verified=False))
+        self.assertNotIn("_auth_user_id", self.client.session)
+        self.assertFalse(SocialAccount.objects.exists())
+
+    def test_rejected_member_cannot_login_with_google(self):
+        member = make_member(email="dewi@gmail.com")
+        services.reject_member(member)
+        self.sign_in_with_google()
+        self.assertNotIn("_auth_user_id", self.client.session)

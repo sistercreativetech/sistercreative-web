@@ -8,6 +8,7 @@
   {% element p %}
     Untuk member dan admin {{ site_name }}. Belum punya akun? <a href="{{ signup_url }}">Daftar sebagai member</a>.
   {% endelement %}
+  {% include "components/google_login.html" with google_text="Masuk dengan Google" %}
   {% url 'account_login' as login_url %}
   {% element form form=form method="post" action=login_url tags="entrance,login" %}
     {% slot body %}

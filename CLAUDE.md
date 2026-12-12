@@ -52,6 +52,9 @@
 - Situs statis lama + Cloudflare Worker disimpan di legacy/ sebagai referensi konten.
 - User kustom `accounts.User`: login memakai email, ada field `full_name`, `whatsapp_number` (format 62...) dan `status`
   (pending/active/rejected/suspended). Status diubah hanya lewat `apps/accounts/services.py`.
+- Masuk dengan Google (allauth socialaccount, kredensial dari .env `GOOGLE_CLIENT_ID/SECRET`; tombol tersembunyi bila kosong).
+  Pengguna baru wajib melengkapi nama + WhatsApp (`SocialSignupForm`, email dikunci) dan tetap pending.
+  Email Google terverifikasi otomatis tersambung ke akun lama dengan email sama.
 - Akses: `StaffRequiredMixin` untuk dashboard, `ApprovedMemberRequiredMixin` untuk area member (apps/accounts/mixins.py).
 - Halaman allauth ada di /akun/; tampilannya diatur lewat override di templates/allauth/ (layouts + elements) dan templates/account/.
 - Data milik member (kontak, grup, template, nanti kampanye): selalu pakai `OwnedQuerysetMixin` + `owned_selector`
