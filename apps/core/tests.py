@@ -72,7 +72,7 @@ class HomeViewTests(TestCase):
     def test_whatsapp_links_use_configured_number(self):
         html = self.client.get(reverse("core:home")).content.decode()
         self.assertIn("https://wa.me/6281234567890?text=Halo%20Sister%20Creative", html)
-        self.assertNotIn("6285737086612", html)
+        self.assertNotIn("6281929316357", html)
 
     def test_external_links_are_safe(self):
         for tag in re.findall(r"<a[^>]+target=\"_blank\"[^>]*>", self.html):
