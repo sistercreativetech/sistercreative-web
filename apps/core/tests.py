@@ -1,6 +1,8 @@
 import re
+import urllib.error
 from io import StringIO
 from pathlib import Path
+from unittest import mock
 
 from django.conf import settings
 from django.core.management import call_command
@@ -8,6 +10,7 @@ from django.template.loader import render_to_string
 from django.test import RequestFactory, SimpleTestCase, TestCase, override_settings
 from django.urls import reverse
 
+from . import n8n
 from .icons import ICONS
 
 TEMPLATES_DIR = Path(settings.BASE_DIR) / "templates"
@@ -148,3 +151,22 @@ class TemplateConventionTests(SimpleTestCase):
     def test_no_safe_filter(self):
         for path in self.templates():
             self.assertNotIn("|safe", path.read_text(encoding="utf-8"), path.name)
+
+
+@override_settings(N8N_BLAST_TOKEN="rahasia")
+class N8nPostJobTests(SimpleTestCase):
+    url = "https://n8n.test/webhook/x"
+
+    def _fail_with(self, code):
+        error = urllib.error.HTTPError(self.url, code, "err", {}, None)
+        return mock.patch("urllib.request.urlopen", side_effect=error)
+
+    def test_rejected_token_raises_auth_error(self):
+        for code in (401, 403):
+            with self._fail_with(code), self.assertRaises(n8n.N8nAuthError):
+                n8n.post_job(self.url, {})
+
+    def test_other_http_error_is_generic(self):
+        with self._fail_with(500), self.assertRaises(n8n.N8nError) as ctx:
+            n8n.post_job(self.url, {})
+        self.assertNotIsInstance(ctx.exception, n8n.N8nAuthError)

@@ -119,6 +119,10 @@ def _post_to_n8n(payload: dict) -> None:
         n8n.post_job(settings.N8N_BLAST_WEBHOOK_URL, payload)
     except n8n.N8nNotConfigured as exc:
         raise CampaignError("Layanan pengiriman belum dikonfigurasi. Hubungi admin.") from exc
+    except n8n.N8nAuthError as exc:
+        raise CampaignError(
+            "Layanan pengiriman menolak akses (token tidak cocok). Hubungi admin."
+        ) from exc
     except n8n.N8nError as exc:
         raise CampaignError("Layanan pengiriman sedang tidak bisa dihubungi. Coba lagi.") from exc
 

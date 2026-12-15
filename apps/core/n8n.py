@@ -21,6 +21,10 @@ class N8nNotConfigured(N8nError):
     pass
 
 
+class N8nAuthError(N8nError):
+    """n8n menolak token (401/403): N8N_BLAST_TOKEN tidak sama dengan credential di n8n."""
+
+
 def post_job(url: str, payload: dict) -> None:
     """POST JSON ke webhook n8n. Header X-SC-Token = N8N_BLAST_TOKEN."""
     if not url or not settings.N8N_BLAST_TOKEN:
@@ -36,6 +40,9 @@ def post_job(url: str, payload: dict) -> None:
             if response.status >= 300:
                 raise N8nError(f"n8n membalas status {response.status}")
     except urllib.error.HTTPError as exc:
+        logger.warning("n8n membalas status %s untuk %s", exc.code, url)
+        if exc.code in (401, 403):
+            raise N8nAuthError(f"n8n menolak token (status {exc.code})") from exc
         raise N8nError(f"n8n membalas status {exc.code}") from exc
     except (urllib.error.URLError, TimeoutError) as exc:
         logger.warning("n8n tidak bisa dihubungi: %s", exc)
